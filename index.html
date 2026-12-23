@@ -332,11 +332,62 @@ var ASSETS = {"bites":"data:image/webp;base64,UklGRvw5AABXRUJQVlA4WAoAAAAQAAAANg
 var DIMS = {"bites":[311,297],"chicken":[328,213],"chiliCool":[226,240],"chiliFire":[240,235],"chiliWink":[240,229],"chipotle":[340,275],"chips":[340,257],"coldcup":[493,617],"crispy":[321,215],"dCactus":[158,200],"dChili":[200,103],"dHat":[200,143],"dLime":[200,175],"dMaraca":[200,170],"dSkull":[194,200],"dStache":[200,161],"dTaco":[200,163],"fries":[275,340],"iced":[237,340],"logo":[600,239],"mojito":[182,340],"mutton":[323,212],"nachos":[258,158],"paneer":[331,212],"periFries":[275,340],"ranch":[340,312],"soda":[195,340],"specialFries":[275,340],"taco":[340,219],"tacoDip":[340,280],"tenders":[290,162],"water":[123,300],"wings":[285,168]};
 </script>
 <script>
-(function () {
+(async function () {
 'use strict';
 var DATA;
 try { DATA = JSON.parse(document.getElementById('menu-data').textContent); }
 catch (e) { DATA = { error: true, items: [], settings: {} }; }
+// Live menu: the published Menu tab is the sole source for item rows.
+function parseMenuCSV(text) {
+  var rows = [], row = [], cell = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (var i = 0; i < text.length; i++) {
+    var c = text[i];
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (quoted || cell === '') quoted = !quoted;
+      else cell += c;
+    } else if (!quoted && c === ',') { row.push(cell); cell = ''; }
+    else if (!quoted && (c === '\n' || c === '\r')) {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += c;
+  }
+  if (quoted) throw new Error('Incomplete CSV');
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  var headers = (rows.shift() || []).map(function (v) { return v.trim(); });
+  var required = ['ItemID','Category','DishName','Description','Price','Variant','PriceLabel','ProteinGrams','DietLabel','ImageUrl','Active','Available','SortOrder'];
+  if (!required.every(function (name) { return headers.indexOf(name) !== -1; })) throw new Error('Unexpected menu columns');
+  function val(row, key) { return (row[headers.indexOf(key)] || '').trim(); }
+  function yes(value) { return /^(true|yes|1)$/i.test(value); }
+  function num(value) {
+    if (!value) return null;
+    var n = Number(value.replace(/[₹,\s]/g, ''));
+    return Number.isFinite(n) ? n : null;
+  }
+  return rows.filter(function (row) { return val(row,'ItemID') && val(row,'DishName') && val(row,'Category') && yes(val(row,'Active')); }).map(function (row) {
+    return {id:val(row,'ItemID'),category:val(row,'Category'),name:val(row,'DishName'),description:val(row,'Description'),price:num(val(row,'Price')),variant:val(row,'Variant'),priceLabel:val(row,'PriceLabel'),protein:num(val(row,'ProteinGrams')),diet:val(row,'DietLabel'),image:val(row,'ImageUrl'),available:yes(val(row,'Available')),order:num(val(row,'SortOrder'))};
+  }).sort(function (a,b) { return (a.order == null ? Infinity : a.order) - (b.order == null ? Infinity : b.order); });
+}
+var menuSource = 'embedded';
+var menuCacheKey = 'folded-menu-live-v1';
+var controller = new AbortController();
+var timeout = setTimeout(function () { controller.abort(); }, 8000);
+try {
+  var response = await fetch('https://docs.google.com/spreadsheets/d/e/2PACX-1vQK27P3csOn9ErbYkYP6mfZToAcJ80FoDiw6KXziB2MJtH0DmKsY7VI0pP4wFa7BF6NmSdLsmJnaAIQ/pub?gid=585645744&single=true&output=csv', {cache:'no-store',credentials:'omit',signal:controller.signal});
+  if (!response.ok) throw new Error('Menu feed unavailable: ' + response.status);
+  DATA.items = parseMenuCSV(await response.text());
+  DATA.error = false;
+  menuSource = 'sheet';
+  try { localStorage.setItem(menuCacheKey, JSON.stringify(DATA.items)); } catch (_) {}
+} catch (error) {
+  console.warn('Live menu unavailable; showing fallback.', error);
+  try {
+    var cached = JSON.parse(localStorage.getItem(menuCacheKey) || 'null');
+    if (Array.isArray(cached)) { DATA.items = cached; DATA.error = false; menuSource = 'cached'; }
+  } catch (_) {}
+} finally { clearTimeout(timeout); }
+document.documentElement.dataset.menuSource = menuSource;
 var S = DATA.settings || {};
 var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 var canReveal = !reduce && 'IntersectionObserver' in window;
@@ -397,7 +448,7 @@ function art(item, cls, eager) {
 }
 
 /* Group spreadsheet rows (one per size) into dishes. */
-var items = [], byId = {};
+var items = [], byId = Object.create(null);
 (DATA.items || []).forEach(function (r) {
   var d = byId[r.id];
   if (!d) { d = byId[r.id] = { id: r.id, category: r.category, name: r.name, description: '', protein: null, diet: '', image: '', variants: [] }; items.push(d); }
@@ -791,7 +842,7 @@ if (DATA.error || !items.length) {
   }
 } else {
   hero(); marquee();
-  var special = {};
+  var special = Object.create(null);
   [['Signature Folds', folds], ['Fries & Chips', fries], ['Loaded Nachos', nachos], ['Crispy Sides', crispy],
     ['Coffee & Drinks', drinks], ['Signature Dips', dips]].forEach(function (p) { special[key(p[0])] = p[1]; });
   ['Pick Your Side', 'Side Upgrades', 'Craving More'].forEach(function (c) { special[key(c)] = sides; });
@@ -808,6 +859,11 @@ if (DATA.error || !items.length) {
   window.addEventListener('resize', fit);
 }
 footer();
+if (menuSource !== 'sheet') {
+  var offlineNotice = el('p', 'msg', 'Live menu unavailable. Prices and availability may have changed; please confirm at the counter.');
+  offlineNotice.setAttribute('role', 'status');
+  document.getElementById('intro').prepend(offlineNotice);
+}
 
 if ('IntersectionObserver' in window) {
   var live = new IntersectionObserver(function (es) { es.forEach(function (e) { e.target.classList.toggle('live', e.isIntersecting); }); });
