@@ -374,7 +374,7 @@ var menuCacheKey = 'folded-menu-live-v1';
 var controller = new AbortController();
 var timeout = setTimeout(function () { controller.abort(); }, 8000);
 try {
-  var response = await fetch('https://docs.google.com/spreadsheets/d/e/2PACX-1vQK27P3csOn9ErbYkYP6mfZToAcJ80FoDiw6KXziB2MJtH0DmKsY7VI0pP4wFa7BF6NmSdLsmJnaAIQ/pub?gid=585645744&single=true&output=csv', {cache:'no-store',credentials:'omit',signal:controller.signal});
+  var response = await fetch('https://docs.google.com/spreadsheets/d/e/2PACX-1vQK27P3csOn9ErbYkYP6mfZToAcJ80FoDiw6KXziB2MJtH0DmKsY7VI0pP4wFa7BF6NmSdLsmJnaAIQ/pub?gid=585645744&single=true&output=csv&_folded=' + Date.now(), {cache:'no-store',credentials:'omit',signal:controller.signal});
   if (!response.ok) throw new Error('Menu feed unavailable: ' + response.status);
   DATA.items = parseMenuCSV(await response.text());
   DATA.error = false;
